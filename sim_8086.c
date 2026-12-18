@@ -7,12 +7,14 @@
 
 typedef uint8_t U8;
 typedef uint16_t U16;
+typedef uint32_t U32;
 typedef int16_t I16;
 
 typedef enum {
     JZ, JL, JLE, JB, JBE, JP, JO, JS, JNZ, JNL, JG, JNB, JA, JNP, JNO, JNS,
     LOOP, LOOPZ, LOOPNZ, JCXZ,
-    MOV, ADD, SUB, CMP
+    MOV, ADD, SUB, CMP,
+    IN, OUT,
 } Mnemonic;
 
 typedef enum {
@@ -92,12 +94,13 @@ U16 printIdx;
 char *mnemonicStrings[] = {
     "jz", "jl", "jle", "jb", "jbe", "jp", "jo", "js", "jnz", "jnl", "jg", "jnb", "ja", "jnp", "jno", "jns",
     "loop", "loopz", "loopnz", "jcxz",
-    "mov", "add", "sub", "cmp"
+    "mov", "add", "sub", "cmp",
+    "in", "out"
 };
 
 char *locationStrings[] = {
-    "ax", "bx", "cx", "dx", "sp", "bp", "si", "di", "cs", "ds", "ss", "es", "ip", "flags",
-    "ah", "bh", "ch", "dh", "al", "bl", "cl", "dl",
+    "ax", "bx", "cx", "dx", "sp", "bp", "si", "di", "es", "cs", "ss", "ds", "ip", "flags",
+    "al", "bl", "cl", "dl", "ah", "bh", "ch", "dh",
     "bx + si", "bx + di", "bp + si", "bp + di", "si", "di", "bx",
     "bx + si", "bx + di", "bp + si", "bp + di", "si", "di", "bp", "bx",
     "bx + si", "bx + di", "bp + si", "bp + di", "si", "di", "bp", "bx",
@@ -1085,6 +1088,47 @@ void decode(void)
             read_jump(BYTE);
         }
         break;
+
+        /* Input and Output */
+        case 0xE4:
+        {
+            mnemonic = IN;
+            dst = AL;
+            src = IMMEDIATE;
+            srcValue = read_value(BYTE, NO_SIGN_EXTEND);
+            width = BYTE;
+        }
+        break;
+
+        case 0xE5:
+        {
+            mnemonic = IN;
+            dst = AX;
+            src = IMMEDIATE;
+            srcValue = read_value(BYTE, NO_SIGN_EXTEND);
+            width = WORD;
+        }
+        break;
+
+        case 0xE6:
+        {
+            mnemonic = OUT;
+            dst = AL;
+            src = IMMEDIATE;
+            srcValue = read_value(BYTE, NO_SIGN_EXTEND);
+            width = BYTE;
+        }
+        break;
+
+        case 0xE7:
+        {
+            mnemonic = OUT;
+            dst = AX;
+            src = IMMEDIATE;
+            srcValue = read_value(BYTE, NO_SIGN_EXTEND);
+            width = WORD;
+        }
+        break;
     }
 
     cpu[IP] += instructionIdx;
@@ -1624,6 +1668,18 @@ void execute(void)
         case CMP:
         {
             exec_transfer();
+        }
+        break;
+
+        case IN:
+        {
+            write_location(DST_LOCATION, (U16)getc(stdin));
+        }
+        break;
+
+        case OUT:
+        {
+            putc(read_location(DST_LOCATION), stdout);
         }
         break;
     }
