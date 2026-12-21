@@ -320,7 +320,7 @@ void print_reg_transition2(Location location, U8 *ptr)
     printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "0x%x", value);
 }
 
-void print_cpu(void)
+void print_cpu(FILE *path)
 {
     for (U16 i = 0; i <= FLAGS; i++)
     {
@@ -339,14 +339,14 @@ void print_cpu(void)
                 printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, ": %#06x", cpu[i]);
                 //printf(";\t%s\n", printString);
             }
-            printf(";\t%s\n", printString);
+            fprintf(path, ";\t%s\n", printString);
         }
     }
 }
 
-void print(void)
+void print(FILE *path)
 {
-    printf("%s\n", printString);
+    fprintf(path, "%s\n", printString);
     printIdx = 0;
 }
 
@@ -1132,7 +1132,7 @@ void decode(void)
     }
 
     cpu[IP] += instructionIdx;
-    print_instruction();
+//    print_instruction();
 }
 
 /* Execution */
@@ -1700,33 +1700,59 @@ void load_binary(char *path)
 
 int main(int argc, char *argv[])
 {
-    U8 execFlag = 0;
+    U8 d = 0;
+    FILE *traceFile = NULL;
 
     load_binary(argv[argc - 1]);
 
     if (argc == 3)
     {
-        if (strcmp(argv[1], "-exec") == 0)
+        if (strcmp(argv[1], "-d") == 0)
         {
-            execFlag = 1;
+            d = 1;
         }
+        else
+        {
+            traceFile = fopen(argv[1], "a");
+            if (!traceFile)
+            {
+                // TODO: return a usage string
+            }
+        }
+
     }
 
-    printf("bits 16\n");
+    if (d)
+    {
+        printf("bits 16\n");
+    }
+
     while (cpu[IP] < binarySize)
     {
         decode();
-        if (execFlag)
+
+        if (d)
+        {
+            print_instruction();
+            print(stdout);
+            printf("\n");
+        }
+        else
         {
             execute();
-            print_cpu_transition();
+            if (traceFile)
+            {
+                print_instruction();
+                print_cpu_transition();
+                print(traceFile);
+            }
         }
-        print();
     }
 
-    if (execFlag)
+    if (traceFile)
     {
         printf("\n");
-        print_cpu();
+        print_cpu(traceFile);
     }
 }
+
