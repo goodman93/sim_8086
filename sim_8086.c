@@ -147,32 +147,6 @@ void print_flags_transition(U16 before, U16 after)
     }
 }
 
-void print_flags1(void)
-{
-    printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, " flags: ");
-
-    for (U16 i = 0; i < OF; i++)
-    {
-        if (((U16)1 << i) & cpu[FLAGS])
-        {
-            printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "%s", flagStrings[i]);
-        }
-    }
-}
-
-void print_flags2(void)
-{
-    printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "->");
-
-    for (U16 i = 0; i < OF; i++)
-    {
-        if (((U16)1 << i) & cpu[FLAGS])
-        {
-            printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "%s", flagStrings[i]);
-        }
-    }
-}
-
 U16 print_location(Location location, U16 value, U16 idx)
 {
     char *locationString = locationStrings[location];
@@ -293,33 +267,6 @@ void print_instruction(void)
     printIdx = print_location(src, srcValue, printIdx);
 }
 
-void print_reg_transition1(Location location, U8 *ptr)
-{
-    if (location > DL && location <= DH)
-    {
-        location -= AH;
-        ptr -= 1;
-    }
-    else if (location > FLAGS && location < AH)
-    {
-        location -= AL;
-    }
-    U16 value = *(U16 *)ptr;
-    printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, " ; ");
-    printIdx = print_location(location, 0, printIdx);
-    printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, ": 0x%x->", value);
-}
-
-void print_reg_transition2(Location location, U8 *ptr)
-{
-    if (location > DL && location <= DH)
-    {
-        ptr -= 1;
-    }
-    U16 value = *(U16 *)ptr;
-    printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "0x%x", value);
-}
-
 void print_cpu(FILE *path)
 {
     for (U16 i = 0; i <= FLAGS; i++)
@@ -375,30 +322,10 @@ U16 read_value(Width width, Width signExtend)
     return value;
 }
 
-#define MAX_LABELS 128
-U16 numLabels;
-U16 jumpLabels[MAX_LABELS];
-
 void read_jump(Width width)
 {
     I16 offset = (I16)read_value(width, SIGN_EXTEND);
     dstValue = cpu[IP] + instructionIdx + offset;
-
-    /*
-    U8 found = 0;
-    for (U16 i = 0; i < numLabels; i++)
-    {
-        if (dst == jumpLabels[i])
-        {
-            found = 1;
-        }
-    }
-
-    if (!found)
-    {
-        jumpLabels[numLabels++] = dst;
-    }
-    */
 }
 
 void mod_rm(Width w, Direction direction, DecodeFlag flag)
@@ -1132,7 +1059,6 @@ void decode(void)
     }
 
     cpu[IP] += instructionIdx;
-//    print_instruction();
 }
 
 /* Execution */
@@ -1314,15 +1240,6 @@ U8 *fetch_location(Location location, U16 value)
     return ptr;
 }
 
-    /*
-    AX, BX, CX, DX, SP, BP, SI, DI, CS, DS, SS, ES, IP, FLAGS,
-    AL, AH, BL, BH, CL, CH, DL, DH,
-    BX_SI, BX_DI, BP_SI, BP_DI, EA_SI, EA_DI, EA_BX,
-    BX_SI_D8, BX_DI_D8, BP_SI_D8, BP_DI_D8, SI_D8, DI_D8, BP_D8, BX_D8,
-    BX_SI_D16, BX_DI_D16, BP_SI_D16, BP_DI_D16, SI_D16, DI_D16, BP_D16, BX_D16,
-    DIRECT_ADDRESS, IMMEDIATE,
-    */
-
 U16 read_location(LocationPtr locationp)
 {
     Location location = locationp == DST_LOCATION ? dst : src;
@@ -1334,30 +1251,6 @@ U16 read_location(LocationPtr locationp)
         memcpy(&value, ptr, width + 1);
     }
 
-    /*
-    if (location <= FLAGS)
-    {
-        value = *(U16 *)ptr;
-    }
-    else if (location <= DL)
-    {
-        value = 0x0000 | (*ptr);
-    }
-    else if (location <= DIRECT_ADDRESS)
-    {
-        value = 0x0000 | (*ptr);
-        
-        if (width == WORD)
-        {
-            ptr++;
-            value = (value & 0x00FF) | ((*ptr) << 8); 
-        }
-    }
-    else if (location == IMMEDIATE)
-    {
-    }
-    */
-
     return value;
 }
 
@@ -1367,40 +1260,8 @@ void write_location(LocationPtr locationp, U16 put)
     U16 value = locationp == DST_LOCATION ? dstValue : srcValue;
     U8 *ptr = fetch_location(location, value);
 
-    //print_reg_transition1(location, ptr);
     memcpy(ptr, &put, width + 1);
-    //print_reg_transition2(location, ptr);
-
-    /*
-    if (location <= FLAGS)
-    {
-        print_reg_transition1(location, ptr);
-        memcpy(ptr, &put, width + 1);
-        print_reg_transition2(location, ptr);
-    }
-    else if (location <= DL)
-    {
-        print_reg_transition1(location, ptr);
-        memcpy(ptr, (U8 *)&put, width + 1);
-        print_reg_transition2(location, ptr);
-    }
-    else if (location <= DIRECT_ADDRESS)
-    {
-        memcpy(ptr, (U8 *)&ptr + 1, 1);
-
-        if (width == WORD)
-        { 
-            memcpy(ptr + 1, ptr, 1);
-        }
-    }
-    */
 }
-
-/*
-    JZ, JL, JLE, JB, JBE, JP, JO, JS, JNZ, JNL, JG, JNB, JA, JNP, JNO, JNS,
-    LOOP, LOOPZ, LOOPNZ, JCXZ,
-    MOV, ADD, SUB, CMP
-*/
 
 void exec_transfer(void)
 {
@@ -1539,8 +1400,6 @@ void exec_transfer(void)
         {
             clear_flag(PF);
         }
-
-        //print_flags_transition(flagsBefore, cpu[FLAGS]);
 }
 
 void execute(void)
@@ -1569,6 +1428,12 @@ void execute(void)
         break;
 
         case JLE:
+        {
+            if (((check_flag(SF) != check_flag(OF)) || check_flag(ZF)))
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case JB:
@@ -1581,6 +1446,12 @@ void execute(void)
         break;
 
         case JBE:
+        {
+            if (check_flag(CF) || check_flag(ZF))
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case JP:
@@ -1593,9 +1464,21 @@ void execute(void)
         break;
 
         case JO:
+        {
+            if (check_flag(OF))
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case JS:
+        {
+            if (check_flag(SF))
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case JNZ:
@@ -1608,30 +1491,86 @@ void execute(void)
         break;
         
         case JNL:
+        {
+            if (check_flag(SF) == check_flag(OF))
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case JG:
+        {
+            if ((check_flag(SF) == check_flag(OF)) && !check_flag(ZF))
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case JNB:
+        {
+            if (!check_flag(CF))
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case JA:
+        {
+            if (!check_flag(CF) && !check_flag(ZF))
+            {
+                cpu[IP] == dstValue;
+            }
+        }
         break;
 
         case JNP:
+        {
+            if (!check_flag(PF))
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case JNO:
+        {
+            if (!check_flag(OF))
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case JNS:
+        {
+            if (!check_flag(SF))
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case LOOP:
+        {
+            cpu[CX] -= 1;
+            if (cpu[CX])
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case LOOPZ:
+        {
+            cpu[CX] -= 1;
+            if (check_flag(ZF) && cpu[CX])
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case LOOPNZ:
@@ -1645,6 +1584,12 @@ void execute(void)
         break;
 
         case JCXZ:
+        {
+            if (!cpu[CX])
+            {
+                cpu[IP] = dstValue;
+            }
+        }
         break;
 
         case MOV:
