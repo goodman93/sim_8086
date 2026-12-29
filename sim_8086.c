@@ -11,10 +11,26 @@ typedef uint32_t U32;
 typedef int16_t I16;
 
 typedef enum {
-    JZ, JL, JLE, JB, JBE, JP, JO, JS, JNZ, JNL, JG, JNB, JA, JNP, JNO, JNS,
+    MOV, PUSH, POP, XCHG, XLAT,
+    IN, OUT, 
+    LEA, LDS, LES,
+    LAHF, SAHF, PUSHF, POPF,
+    ADD, ADC, INC, AAA, DAA,
+    SUB, SBB, DEC, NEG, CMP, AAS, DAS,
+    MUL, IMUL, AAM,
+    DIV, IDIV, AAD, CBW, CWD,
+    NOT, AND, OR, XOR, TEST, 
+    SHL, SHR, SAR,
+    ROL, ROR, RCL, RCR,
+    REP, REPZ, REPNZ, MOVS, MOVSB, MOVSW, CMPS, SCAS, LODS, STOS,
+    CALL, RET, JMP,
+    JA, JNB, JB, JBE, JC, JZ, JG, JNL, JL, JLE, JNC, JNZ, JNO, JNP, JNS, JO, JP, JS,
     LOOP, LOOPZ, LOOPNZ, JCXZ,
-    MOV, ADD, SUB, CMP,
-    IN, OUT,
+    INT, INTO, IRET,
+    STC, CLC, CMC, STD, CLD, STI, CLI,
+    HLT, WAIT, ESC, LOCK,
+    NOP,
+    OP_INVALID
 } Mnemonic;
 
 typedef enum {
@@ -39,7 +55,7 @@ typedef enum {
 } LocationPtr;
 
 typedef enum {
-    DECODE_REG, DECODE_SR, DECODE_OP_IMMED, DECODE_NONE
+    DECODE_OP_IMMED, DECODE_OP_SHIFT, DECODE_OP_GRP1, DECODE_OP_GRP2, DECODE_REG, DECODE_SR, DECODE_NONE
 } DecodeFlag;
 
 typedef enum {
@@ -61,6 +77,13 @@ Location effectiveAddressTable[][8] = {
     { BX_SI, BX_DI, BP_SI, BP_DI, EA_SI, EA_DI, DIRECT_ADDRESS, EA_BX },
     { BX_SI_D8, BX_DI_D8, BP_SI_D8, BP_DI_D8, SI_D8, DI_D8, BP_D8, BX_D8 },
     { BX_SI_D16, BX_DI_D16, BP_SI_D16, BP_DI_D16, SI_D16, DI_D16, BP_D16, BX_D16 },
+};
+
+Mnemonic opTable[][8] = {
+    { ADD, OR, ADC, SBB, AND, SUB, XOR, CMP }, 
+    { ROL, ROR, RCL, RCR, SHL, SHR, OP_INVALID , SAR }, 
+    { TEST, OP_INVALID, NOT, NEG, MUL, IMUL, DIV, IDIV }, 
+    { INC, DEC, CALL, CALL, JMP, JMP, PUSH, OP_INVALID }
 };
 
 /* CPU State */
@@ -90,13 +113,36 @@ U16 dstValue, srcValue;
 #define STRING_BUFFER_SIZE 64
 char printString[STRING_BUFFER_SIZE];
 U16 printIdx;
+char *mnemonicStrings[] = {
+    "mov", "push", "pop", "xchg", "xlat",
+    "in", "out", 
+    "lea", "lds", "les",
+    "lahf", "sahf", "pushf", "popf",
+    "add", "adc", "inc", "aaa", "daa",
+    "sub", "sbb", "dec", "neg", "cmp", "aas", "das",
+    "mul", "imul", "aam",
+    "div", "idiv", "aad", "cbw", "cwd",
+    "not", "and", "or", "xor", "test",
+    "shl", "shr", "sar",
+    "rol", "ror", "rcl", "rcr",
+    "rep", "repz", "repnz", "movs", "movsb", "movsw", "cmps", "scas", "lods", "stos",
+    "call", "ret", "jmp",
+    "ja", "jnb", "jb", "jbe", "jc", "jz", "jg", "jnl", "jl", "jle", "jnc", "jnz", "jno", "jnp", "jns", "jo", "jp", "js",
+    "loop", "loopz", "loopnz", "jcxz",
+    "int", "into", "iret",
+    "stc", "clc", "cmc", "std", "cld", "sti", "cli",
+    "hlt", "wait", "esc", "lock",
+    "nop"
+};
 
+/*
 char *mnemonicStrings[] = {
     "jz", "jl", "jle", "jb", "jbe", "jp", "jo", "js", "jnz", "jnl", "jg", "jnb", "ja", "jnp", "jno", "jns",
     "loop", "loopz", "loopnz", "jcxz",
     "mov", "add", "sub", "cmp",
     "in", "out"
 };
+*/
 
 char *locationStrings[] = {
     "ax", "bx", "cx", "dx", "sp", "bp", "si", "di", "es", "cs", "ss", "ds", "ip", "flags",
@@ -224,6 +270,30 @@ void print_cpu_transition(void)
     }
 }
 
+/*
+typedef enum {
+    MOV, PUSH, POP, XCHG, XLAT,
+    IN, OUT, 
+    LEA, LDS, LES,
+    LAHF, SAHF, PUSHF, POPF,
+    ADD, ADC, INC, AAA, DAA,
+    SUB, SBB, DEC, NEG, CMP, AAS, DAS,
+    MUL, IMUL, AAM,
+    DIV, IDIV, AAD, CBW, CWD,
+    NOT, AND, OR, XOR, TEST, 
+    SHL, SHR, SAR,
+    ROL, ROR, RCL, RCR,
+    REP, REPZ, REPNZ, MOVS, MOVSB, MOVSW, CMPS, SCAS, LODS, STOS,
+    CALL, RET, JMP,
+    JA, JNB, JB, JBE, JC, JZ, JG, JNL, JL, JLE, JNC, JNZ, JNO, JNP, JNS, JO, JP, JS,
+    LOOP, LOOPZ, LOOPNZ, JCXZ,
+    INT, INTO, IRET,
+    STC, CLC, CMC, STD, CLD, STI, CLI,
+    HLT, WAIT, ESC, LOCK,
+    NOP,
+    MNEM_INVALID
+} Mnemonic;
+*/
 void print_instruction(void)
 {
     printIdx = 0;
@@ -233,14 +303,14 @@ void print_instruction(void)
     printIdx += snprintf(printString, STRING_BUFFER_SIZE, "%s ", mnemonicStrings[mnemonic]);
     writeString = printString + printIdx;
         
-    if (mnemonic < LOOP)
+    if (mnemonic > JMP && mnemonic < LOOP)
     {
         /* Jump instruction */
         printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "short %u", dstValue);
         //printf("%s", printString);
         return;
     }
-    else if (mnemonic < MOV)
+    else if (mnemonic > JS && mnemonic < INT)
     {
         /* Loop instruction */
         printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "%u", dstValue);
@@ -348,11 +418,9 @@ void mod_rm(Width w, Direction direction, DecodeFlag flag)
     {
         aux_loc = srTable[aux];
     }
-    else if (flag == DECODE_OP_IMMED)
+    else if (flag < DECODE_REG)
     {
-        if (aux == 0) { mnemonic = ADD; }
-        else if (aux == 5) { mnemonic = SUB; }
-        else if (aux == 7) { mnemonic = CMP; }
+        mnemonic = opTable[flag][aux];
     }
 
     if (direction == FROM_CPU)
@@ -1402,6 +1470,25 @@ void exec_transfer(void)
         }
 }
 
+void exec_io(U16 port)
+{
+    switch (port)
+    {
+        case 0:     // Terminal port
+        {
+            if (mnemonic == IN)
+            {
+                write_location(DST_LOCATION, (U16)getc(stdin));
+            }
+            else if (mnemonic == OUT)
+            {
+                putc(read_location(DST_LOCATION), stdout);
+            }
+        }
+        break;
+    }
+}
+
 void execute(void)
 {
     U16 srcOperand, dstOperand;
@@ -1618,13 +1705,13 @@ void execute(void)
 
         case IN:
         {
-            write_location(DST_LOCATION, (U16)getc(stdin));
+            exec_io(srcValue);
         }
         break;
 
         case OUT:
         {
-            putc(read_location(DST_LOCATION), stdout);
+            exec_io(srcValue);
         }
         break;
     }
@@ -1658,7 +1745,7 @@ int main(int argc, char *argv[])
         }
         else
         {
-            traceFile = fopen(argv[1], "a");
+            traceFile = fopen(argv[1], "w");
             if (!traceFile)
             {
                 // TODO: return a usage string
@@ -1680,7 +1767,6 @@ int main(int argc, char *argv[])
         {
             print_instruction();
             print(stdout);
-            printf("\n");
         }
         else
         {
@@ -1696,7 +1782,7 @@ int main(int argc, char *argv[])
 
     if (traceFile)
     {
-        printf("\n");
+        fprintf(traceFile, "\n");
         print_cpu(traceFile);
     }
 }
