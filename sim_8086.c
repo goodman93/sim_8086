@@ -23,7 +23,7 @@ typedef enum {
     SHL, SHR, SAR,
     ROL, ROR, RCL, RCR,
     REP, REPZ, REPNZ, MOVS, MOVSB, MOVSW, CMPS, SCAS, LODS, STOS,
-    CALL, RET, JMP,
+    CALL, RET, RETF, JMP,
     JA, JNB, JB, JBE, JC, JZ, JG, JNL, JL, JLE, JNC, JNZ, JNO, JNP, JNS, JO, JP, JS,
     LOOP, LOOPZ, LOOPNZ, JCXZ,
     INT, INTO, IRET,
@@ -34,7 +34,7 @@ typedef enum {
 } Mnemonic;
 
 typedef enum {
-    TO_CPU, FROM_CPU, IMMEDIATE_RM
+    TO_CPU, FROM_CPU, IMMEDIATE_RM, DIRECTION_NONE
 } Direction;
 
 typedef enum {
@@ -107,6 +107,7 @@ Mnemonic mnemonic;
 Width width;
 Location dst, src;
 U16 dstValue, srcValue;
+U8 indirectJump, farJump, shortJump, retOffset;
 
 /* Printing */
 
@@ -126,7 +127,7 @@ char *mnemonicStrings[] = {
     "shl", "shr", "sar",
     "rol", "ror", "rcl", "rcr",
     "rep", "repz", "repnz", "movs", "movsb", "movsw", "cmps", "scas", "lods", "stos",
-    "call", "ret", "jmp",
+    "call", "ret", "retf", "jmp",
     "ja", "jnb", "jb", "jbe", "jc", "jz", "jg", "jnl", "jl", "jle", "jnc", "jnz", "jno", "jnp", "jns", "jo", "jp", "js",
     "loop", "loopz", "loopnz", "jcxz",
     "int", "into", "iret",
@@ -134,15 +135,6 @@ char *mnemonicStrings[] = {
     "hlt", "wait", "esc", "lock",
     "nop"
 };
-
-/*
-char *mnemonicStrings[] = {
-    "jz", "jl", "jle", "jb", "jbe", "jp", "jo", "js", "jnz", "jnl", "jg", "jnb", "ja", "jnp", "jno", "jns",
-    "loop", "loopz", "loopnz", "jcxz",
-    "mov", "add", "sub", "cmp",
-    "in", "out"
-};
-*/
 
 char *locationStrings[] = {
     "ax", "bx", "cx", "dx", "sp", "bp", "si", "di", "es", "cs", "ss", "ds", "ip", "flags",
@@ -303,9 +295,45 @@ void print_instruction(void)
     printIdx += snprintf(printString, STRING_BUFFER_SIZE, "%s ", mnemonicStrings[mnemonic]);
     writeString = printString + printIdx;
         
-    if (mnemonic > JMP && mnemonic < LOOP)
+    if (mnemonic >= CALL && mnemonic <= JMP)
     {
-        /* Jump instruction */
+        /* Unconditional jump instruction */
+        if (indirectJump)
+        {
+            if (farJump)
+            {
+                printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "far ");
+            }
+            if (src > DH)
+            {
+                /* effective address */
+                printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "word ");
+            }
+            printIdx = print_location(src, srcValue, printIdx);
+        }
+        else
+        {
+            if (farJump)
+            {
+                printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "%u:%u", srcValue, dstValue);
+            }
+            else 
+            {
+                if (shortJump)
+                {
+                    printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "short ");
+                }
+                if (retOffset || (mnemonic != RET && mnemonic != RETF))
+                {
+                    printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "%u", dstValue);
+                }
+            }
+        }
+        return;
+    }
+    else if (mnemonic > JMP && mnemonic < LOOP)
+    {
+        /* Conditional jump instruction */
         printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "short %u", dstValue);
         //printf("%s", printString);
         return;
@@ -474,6 +502,28 @@ void mod_rm(Width w, Direction direction, DecodeFlag flag)
         {
             dstValue = read_value(WORD, NO_SIGN_EXTEND);
         }
+    }
+    else if (direction == DIRECTION_NONE)
+    {
+        if (mnemonic == CALL || mnemonic == JMP)
+        {
+            src = reg_mem;  // use src instead of dst here bc its the 'source' of the ip and cs values.
+            indirectJump = 1;
+            farJump = aux == 2 || aux == 4 ? 0 : 1;
+            if (reg_mem == DIRECT_ADDRESS)
+            {
+                srcValue = read_value(width, NO_SIGN_EXTEND);
+            }
+            else if (reg_mem > EA_BX && reg_mem < BX_SI_D16)
+            {
+                srcValue = read_value(BYTE, SIGN_EXTEND);
+            }
+            else if (reg_mem > BX_D8 && reg_mem < DIRECT_ADDRESS)
+            {
+                srcValue = read_value(WORD, NO_SIGN_EXTEND);
+            }
+        }
+        // TODO: Next
     }
 }
 
@@ -756,7 +806,6 @@ void decode(void)
             src = IMMEDIATE;
             mod_rm(BYTE, IMMEDIATE_RM, DECODE_OP_IMMED);
             srcValue = read_value(BYTE, NO_SIGN_EXTEND);
-            width = BYTE;
         }
         break;
 
@@ -765,7 +814,6 @@ void decode(void)
             src = IMMEDIATE;
             mod_rm(WORD, IMMEDIATE_RM, DECODE_OP_IMMED);
             srcValue = read_value(WORD, NO_SIGN_EXTEND);
-            width = WORD;
         }
         break;
 
@@ -828,6 +876,18 @@ void decode(void)
         {
             mnemonic = MOV;
             mod_rm(WORD, TO_CPU, DECODE_SR);
+        }
+        break;
+
+        /* CALL direct intersegment */
+
+        case 0x9A:
+        {
+            mnemonic = CALL;
+            indirectJump = 0;
+            farJump = 1;
+            dstValue = read_value(WORD, NO_SIGN_EXTEND);
+            srcValue = read_value(WORD, NO_SIGN_EXTEND);
         }
         break;
 
@@ -1033,6 +1093,29 @@ void decode(void)
         }
         break;
 
+        /* RET intrasegment */
+
+        case 0xC2:
+        {
+            mnemonic = RET;
+            dstValue = read_value(WORD, NO_SIGN_EXTEND);
+            indirectJump = 0;
+            farJump = 0;
+            shortJump = 0;
+            retOffset = 1;
+        }
+        break;
+
+        case 0xC3:
+        {
+            mnemonic = RET;
+            indirectJump = 0;
+            farJump = 0;
+            shortJump = 0;
+            retOffset = 0;
+        }
+        break;
+
         /* MOV immediate -> rm */
         case 0xC6:
         {
@@ -1051,6 +1134,29 @@ void decode(void)
             mod_rm(WORD, IMMEDIATE_RM, DECODE_NONE);
             srcValue = read_value(WORD, NO_SIGN_EXTEND);
             width = WORD;
+        }
+        break;
+
+        /* RET intersegment */
+
+        case 0xCA:
+        {
+            mnemonic = RETF;
+            dstValue = read_value(WORD, NO_SIGN_EXTEND);
+            indirectJump = 0;
+            farJump = 0;
+            shortJump = 0;
+            retOffset = 1;
+        }
+        break;
+
+        case 0xCB:
+        {
+            mnemonic = RETF;
+            indirectJump = 0;
+            farJump = 0;
+            shortJump = 0;
+            retOffset = 0;
         }
         break;
 
@@ -1122,6 +1228,67 @@ void decode(void)
             src = IMMEDIATE;
             srcValue = read_value(BYTE, NO_SIGN_EXTEND);
             width = WORD;
+        }
+        break;
+
+        /* CALL direct intrasegment */
+
+        case 0xE8:
+        {
+            mnemonic = CALL;
+            indirectJump = 0;
+            farJump = 0;
+            shortJump = 0;
+            read_jump(WORD);
+        }
+        break;
+
+        /* Direct JMP */
+
+        case 0xE9:
+        {
+            mnemonic = JMP;
+            indirectJump = 0;
+            farJump = 0;
+            shortJump = 0;
+            read_jump(WORD);
+        }
+        break;
+
+        case 0xEA:
+        {
+            mnemonic = JMP;
+            indirectJump = 0;
+            farJump = 1;
+            dstValue = read_value(WORD, NO_SIGN_EXTEND);
+            srcValue = read_value(WORD, NO_SIGN_EXTEND);
+            // TODO: implement segmented addressing. srcValue will hold new value of CS,
+            //       dstValue the new value of IP.
+            //       This will also require a new printing path. jmp csValue:ipValue
+        }
+        break;
+
+        case 0xEB:
+        {
+            mnemonic = JMP;
+            indirectJump = 0;
+            farJump = 0;
+            shortJump = 1;
+            read_jump(BYTE);
+        }
+        break;
+
+        /* Group 2 */
+
+        case 0xFE:
+        {
+            mod_rm(BYTE, DIRECTION_NONE, DECODE_OP_GRP2);
+        }
+        break;
+
+        case 0xFF:
+        {
+            mod_rm(WORD, DIRECTION_NONE, DECODE_OP_GRP2);
         }
         break;
     }
