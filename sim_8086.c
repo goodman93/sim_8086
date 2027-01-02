@@ -313,7 +313,7 @@ void print_instruction(void)
         }
         else
         {
-            if (farJump)
+            if (farJump && mnemonic != RETF)
             {
                 printIdx += snprintf(printString + printIdx, STRING_BUFFER_SIZE - printIdx, "%u:%u", srcValue, dstValue);
             }
@@ -1144,7 +1144,7 @@ void decode(void)
             mnemonic = RETF;
             dstValue = read_value(WORD, NO_SIGN_EXTEND);
             indirectJump = 0;
-            farJump = 0;
+            farJump = 1;
             shortJump = 0;
             retOffset = 1;
         }
@@ -1154,7 +1154,7 @@ void decode(void)
         {
             mnemonic = RETF;
             indirectJump = 0;
-            farJump = 0;
+            farJump = 1;
             shortJump = 0;
             retOffset = 0;
         }
@@ -1329,10 +1329,11 @@ U8 check_parity(U16 value)
     return count % 2 == 0 ? 1 : 0;
 }
 
-U8 *fetch_mem(U16 idx)
+U8 *fetch_mem(U16 idx, Location segment)
 {
-    /* NOTE: segmented addressing not yet implemented */
-    return memory + idx;
+    /* NOTE: This will need more work when you include segment overrides and strings ops */
+    U32 physicalIdx = ((U32)segment << 4) + idx;
+    return memory + physicalIdx;
 }
 
 U8 *fetch_location(Location location, U16 value)
@@ -1371,99 +1372,99 @@ U8 *fetch_location(Location location, U16 value)
         break;
 
         case BX_SI:
-            ptr = fetch_mem(cpu[BX] + cpu[SI]);
+            ptr = fetch_mem(cpu[BX] + cpu[SI], DS);
         break;
 
         case BX_DI:
-            ptr = fetch_mem(cpu[BX] + cpu[DI]);
+            ptr = fetch_mem(cpu[BX] + cpu[DI], DS);
         break;
 
         case BP_SI:
-            ptr = fetch_mem(cpu[BP] + cpu[SI]);
+            ptr = fetch_mem(cpu[BP] + cpu[SI], SS);
         break;
 
         case BP_DI:
-            ptr = fetch_mem(cpu[BP] + cpu[DI]);
+            ptr = fetch_mem(cpu[BP] + cpu[DI], SS);
         break;
 
         case EA_SI:
-            ptr = fetch_mem(cpu[SI]);
+            ptr = fetch_mem(cpu[SI], DS);
         break;
 
         case EA_DI:
-            ptr = fetch_mem(cpu[DI]);
+            ptr = fetch_mem(cpu[DI], DS);
         break;
 
         case EA_BX:
-            ptr = fetch_mem(cpu[BX]);
+            ptr = fetch_mem(cpu[BX], DS);
         break;
 
         case BX_SI_D8:
-            ptr = fetch_mem(cpu[BX] + cpu[SI] + value);
+            ptr = fetch_mem(cpu[BX] + cpu[SI] + value, DS);
         break;
 
         case BX_DI_D8:
-            ptr = fetch_mem(cpu[BX] + cpu[DI] + value);
+            ptr = fetch_mem(cpu[BX] + cpu[DI] + value, DS);
         break;
 
         case BP_SI_D8:
-            ptr = fetch_mem(cpu[BP] + cpu[SI] + value);
+            ptr = fetch_mem(cpu[BP] + cpu[SI] + value, SS);
         break;
 
         case BP_DI_D8:
-            ptr = fetch_mem(cpu[BP] + cpu[DI] + value);
+            ptr = fetch_mem(cpu[BP] + cpu[DI] + value, SS);
         break;
 
         case SI_D8:
-            ptr = fetch_mem(cpu[SI] + value);
+            ptr = fetch_mem(cpu[SI] + value, DS);
         break;
 
         case DI_D8:
-            ptr = fetch_mem(cpu[DI] + value);
+            ptr = fetch_mem(cpu[DI] + value, DS);
         break;
 
         case BP_D8:
-            ptr = fetch_mem(cpu[BP] + value);
+            ptr = fetch_mem(cpu[BP] + value, SS);
         break;
 
         case BX_D8:
-            ptr = fetch_mem(cpu[BX] + value);
+            ptr = fetch_mem(cpu[BX] + value, DS);
         break;
 
         case BX_SI_D16:
-            ptr = fetch_mem(cpu[BX] + cpu[SI] + value);
+            ptr = fetch_mem(cpu[BX] + cpu[SI] + value, DS);
         break;
 
         case BX_DI_D16:
-            ptr = fetch_mem(cpu[BX] + cpu[DI] + value);
+            ptr = fetch_mem(cpu[BX] + cpu[DI] + value, DS);
         break;
 
         case BP_SI_D16:
-            ptr = fetch_mem(cpu[BP] + cpu[SI] + value);
+            ptr = fetch_mem(cpu[BP] + cpu[SI] + value, SS);
         break;
 
         case BP_DI_D16:
-            ptr = fetch_mem(cpu[BP] + cpu[DI] + value);
+            ptr = fetch_mem(cpu[BP] + cpu[DI] + value, SS);
         break;
 
         case SI_D16:
-            ptr = fetch_mem(cpu[SI] + value);
+            ptr = fetch_mem(cpu[SI] + value, DS);
         break;
 
         case DI_D16:
-            ptr = fetch_mem(cpu[DI] + value);
+            ptr = fetch_mem(cpu[DI] + value, DS);
         break;
 
         case BP_D16:
-            ptr = fetch_mem(cpu[BP] + value);
+            ptr = fetch_mem(cpu[BP] + value, SS);
         break;
 
         case BX_D16:
-            ptr = fetch_mem(cpu[BX] + value);
+            ptr = fetch_mem(cpu[BX] + value, DS);
         break;
 
         case DIRECT_ADDRESS:
-            ptr = fetch_mem(value);
+            ptr = fetch_mem(value, DS);
         break;
 
         case FLAGS:
@@ -1496,6 +1497,66 @@ void write_location(LocationPtr locationp, U16 put)
     U8 *ptr = fetch_location(location, value);
 
     memcpy(ptr, &put, width + 1);
+}
+
+void stack_push(U16 value)
+{
+    cpu[SP] -= 2;
+    U8 *ptr = fetch_mem(cpu[SP], SS);
+    memcpy(ptr, &value, sizeof(U16));
+}
+
+U16 stack_pop(void)
+{
+    U16 value;
+    U8 *ptr = fetch_mem(cpu[SP], SS);
+    memcpy(&value, ptr, sizeof(U16));
+    cpu[SP] += 2;
+    return value;
+}
+
+void exec_unconditional_jump(void)
+{
+    if (indirectJump)
+    {
+        U8 *ptr = fetch_location(SRC_LOCATION, srcValue);
+        memcpy(&cpu[IP], ptr, sizeof(U16));
+        if (farJump)
+        {
+            ptr += 2;
+            memcpy(&cpu[CS], ptr, sizeof(U16));
+        }
+    }
+    else if (mnemonic == JMP)
+    {
+        cpu[IP] = dstValue;
+        if (farJump)
+        {
+            cpu[CS] = srcValue;
+        }
+    }
+    else if (mnemonic == CALL)
+    {
+        if (farJump)
+        {
+            stack_push(cpu[CS]);
+            cpu[CS] = srcValue;
+        }
+        stack_push(cpu[IP]);
+        cpu[IP] = dstValue;
+    }
+    else if (mnemonic == RET || mnemonic == RETF)
+    {
+        cpu[IP] = stack_pop();
+        if (farJump)
+        {
+            cpu[CS] = stack_pop();
+        }
+        if (retOffset)
+        {
+            cpu[SP] += dstValue;
+        }
+    }
 }
 
 void exec_transfer(void)
